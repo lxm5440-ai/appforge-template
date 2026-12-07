@@ -1,13 +1,13 @@
 {
-  "appId": "io.github.josevdr95.NOMBRE_APP",
-  "appName": "NOMBRE_APP",
+  "appId": "io.github.lxm5440.oralregister",
+  "appName": "口腔就诊登记工具",
   "version": "1.0.0",
   "versionCode": 1,
-  "description": "DESCRIPCION_DE_LA_APP",
+  "description": "口腔就诊登记工具",
   "author": {
-    "name": "josevdr95",
-    "email": "josevdr95@gmail.com",
-    "url": "https://github.com/josevdr95new"
+    "name": "lxm5440-ai",
+    "email": "lxm5440@gmail.com",
+    "url": "https://github.com/lxm5440-ai"
   },
   "license": "MIT",
   "licenseYear": "2026",
@@ -24,7 +24,9 @@
     "enabled": false,
     "scheme": "miapp",
     "host": "miapp.app",
-    "paths": ["/configuracion"]
+    "paths": [
+      "/configuracion"
+    ]
   },
   "build": {
     "compile": true,
