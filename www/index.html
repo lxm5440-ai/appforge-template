@@ -1463,6 +1463,8 @@
       <input type="text" id="searchInput" class="text-input" placeholder="搜姓名 / 拼音首字母(如zs) / 年龄 / 电话 / 牙位 / 项目..." oninput="renderHistory()">
       <div class="action-bar">
         <button type="button" class="tool-btn primary-outline" onclick="exportCSV()">📥 导出 CSV</button>
+        <button type="button" class="tool-btn primary-outline" onclick="document.getElementById('csvFile').click()">📤 导入 CSV</button>
+        <input type="file" id="csvFile" accept=".csv,text/csv" hidden onchange="importCSVFile(this)">
         <button type="button" class="tool-btn" onclick="copyCSVText()">📋 复制表格</button>
         <button type="button" class="tool-btn" onclick="openBackupModal()">💾 备份 / 恢复</button>
         <button type="button" class="tool-btn" id="trashBtn" onclick="openTrashModal()">♻️ 最近删除</button>
@@ -2854,6 +2856,174 @@
     document.execCommand('copy');
     document.body.removeChild(ta);
     showToast('已复制全部 CSV 数据');
+  }
+
+  /* ===== CSV 导入（与导出格式对应，重复导入自动去重） ===== */
+  function parseCSVText(text) {
+    var rows = [], row = [], cell = '', inQuotes = false, i, ch;
+    text = String(text || '').replace(/^\uFEFF/, '');
+    for (i = 0; i < text.length; i++) {
+      ch = text.charAt(i);
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text.charAt(i + 1) === '"') { cell += '"'; i++; }
+          else inQuotes = false;
+        } else cell += ch;
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(cell); cell = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text.charAt(i + 1) === '\n') i++;
+        row.push(cell); cell = '';
+        rows.push(row); row = [];
+      } else cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) {
+      return r.some(function (c) { return String(c).trim() !== ''; });
+    });
+  }
+
+  function csvHeaderKey(s) {
+    return String(s || '').trim().replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')');
+  }
+  function csvNumber(s) {
+    var t = String(s == null ? '' : s).trim().replace(/[¥￥,，\s]/g, '');
+    if (!t) return NaN;
+    var n = Number(t);
+    return isNaN(n) ? NaN : n;
+  }
+  function csvTeeth(s) {
+    var out = [], seen = {};
+    var parts = String(s || '').split(/[\/、,，;；\s]+/);
+    for (var i = 0; i < parts.length; i++) {
+      var m = parts[i].match(/\d+/);
+      if (!m) continue;
+      var n = Number(m[0]);
+      var ok = (n >= 11 && n <= 18) || (n >= 21 && n <= 28) || (n >= 31 && n <= 38) || (n >= 41 && n <= 48) ||
+               (n >= 51 && n <= 55) || (n >= 61 && n <= 65) || (n >= 71 && n <= 75) || (n >= 81 && n <= 85);
+      if (ok && !seen[n]) { seen[n] = 1; out.push(n); }
+    }
+    return out;
+  }
+  function csvDateTime(s) {
+    var t = String(s || '').trim().replace(/\//g, '-').replace(/年/g, '-').replace(/月/g, '-').replace(/日/g, ' ');
+    var m = t.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (!m) return '';
+    return m[1] + '-' + padZero(+m[2]) + '-' + padZero(+m[3]) + ' ' +
+      padZero(+(m[4] || 0)) + ':' + padZero(+(m[5] || 0)) + ':' + padZero(+(m[6] || 0));
+  }
+  function csvYearMonth(s, createdAt) {
+    var t = String(s || '').trim().replace(/\//g, '-').replace(/年/g, '-').replace(/月/g, '');
+    var m = t.match(/(\d{4})-(\d{1,2})/);
+    if (m) return m[1] + '-' + padZero(+m[2]);
+    return createdAt ? createdAt.slice(0, 7) : formatNow().yearMonth;
+  }
+  function csvHash(str) {
+    var h1 = 0x811c9dc5, h2 = 0x01000193, i, c;
+    for (i = 0; i < str.length; i++) {
+      c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+    }
+    return h1.toString(36) + h2.toString(36);
+  }
+
+  function importCSVText(text) {
+    var rows = parseCSVText(text);
+    if (rows.length < 2) { showToast('CSV 里没有可导入的记录'); return; }
+    var aliases = {
+      name: ['患者姓名', '姓名', '名字'],
+      gender: ['性别'],
+      age: ['年龄'],
+      phone: ['电话号码', '电话', '手机号', '手机号码', '联系电话'],
+      teeth: ['牙位'],
+      treatment: ['治疗方案', '治疗项目', '项目', '方案'],
+      amount: ['收费金额(元)', '收费金额', '金额(元)', '金额', '费用'],
+      paid: ['已付(元)', '已付', '实付(元)', '实付'],
+      owed: ['欠款(元)', '欠款', '未付(元)', '未付'],
+      yearMonth: ['所属月份', '月份'],
+      createdAt: ['登记时间', '就诊日期', '登记日期', '日期', '时间']
+    };
+    var col = {}, header = rows[0], i, key;
+    for (i = 0; i < header.length; i++) {
+      var h = csvHeaderKey(header[i]);
+      for (key in aliases) {
+        if (col[key] === undefined && aliases[key].indexOf(h) !== -1) col[key] = i;
+      }
+    }
+    if (col.name === undefined) {
+      showToast('没认出表头，请用本工具导出的 CSV 格式');
+      return;
+    }
+    function cell(row, k) {
+      return col[k] === undefined ? '' : String(row[col[k]] == null ? '' : row[col[k]]).trim();
+    }
+    var list = [], bad = 0, seenIds = {};
+    for (i = 1; i < rows.length; i++) {
+      var row = rows[i];
+      var name = cell(row, 'name');
+      if (!name) { bad++; continue; }
+      var anon = name === '不记名';
+      var amount = csvNumber(cell(row, 'amount'));
+      if (isNaN(amount)) amount = 0;
+      var paid = csvNumber(cell(row, 'paid'));
+      var owed = csvNumber(cell(row, 'owed'));
+      if (isNaN(paid) && !isNaN(owed)) paid = amount - owed;
+      var createdAt = csvDateTime(cell(row, 'createdAt')) || formatNow().fullTime;
+      var age = cell(row, 'age').replace(/岁$/, '');
+      var phone = cell(row, 'phone').replace(/^'/, '').replace(/\s+/g, '');
+      var teeth = csvTeeth(cell(row, 'teeth'));
+      var treatment = cell(row, 'treatment');
+      var gender = cell(row, 'gender');
+      if (gender === 'M' || gender === 'm') gender = '男';
+      else if (gender === 'F' || gender === 'f') gender = '女';
+      else if (gender !== '男' && gender !== '女') gender = '';
+      var base = ['csv', name, phone, createdAt, amount, treatment, teeth.join('.')].join('|');
+      var id = 'csv_' + csvHash(base);
+      if (seenIds[id]) { seenIds[id]++; id = id + '_' + seenIds[id]; }
+      else seenIds[id] = 1;
+      var item = {
+        id: id, name: name, phone: phone, gender: gender, anon: anon,
+        age: age, teeth: teeth, planGroups: [], treatment: treatment,
+        amount: Number(amount.toFixed(2)),
+        yearMonth: csvYearMonth(cell(row, 'yearMonth'), createdAt),
+        createdAt: createdAt
+      };
+      if (!isNaN(paid)) item.paid = Number(Math.max(0, Math.min(paid, amount)).toFixed(2));
+      list.push(item);
+    }
+    if (!list.length) { showToast('CSV 里没有可导入的记录'); return; }
+    var res = mergeRecordsFromList(list);
+    var dup = list.length - res.added - res.bad;
+    renderHistory();
+    if (typeof renderStats === 'function') renderStats();
+    var msg = '已导入 ' + res.added + ' 条新记录';
+    if (dup > 0) msg += '，跳过 ' + dup + ' 条重复';
+    if (bad + res.bad > 0) msg += '，跳过 ' + (bad + res.bad) + ' 条无效';
+    showToast(msg);
+  }
+
+  function importCSVFile(input) {
+    var f = input.files && input.files[0];
+    input.value = '';
+    if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      var text = '';
+      try {
+        text = new TextDecoder('utf-8').decode(rd.result);
+        if (text.indexOf('\uFFFD') !== -1) {
+          try { text = new TextDecoder('gbk').decode(rd.result); } catch (e2) { /* keep utf-8 */ }
+        }
+      } catch (e) {
+        text = String(rd.result || '');
+      }
+      importCSVText(text);
+    };
+    rd.onerror = function () { showToast('文件读取失败'); };
+    rd.readAsArrayBuffer(f);
   }
 
   function renderStats() {
