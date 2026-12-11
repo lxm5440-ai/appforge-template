@@ -1,21 +1,17 @@
-# 口腔就诊登记 · 云端登录（免费 Supabase）
+# 云盘同步说明（QQ微云 / 谷歌云盘可选）
 
-1. 打开 supabase.com，用邮箱/GitHub 注册（免费，不绑卡），新建项目（地区选 Singapore）。
-2. 项目里打开 SQL Editor，粘贴下面 SQL 点 Run（只做一次）：
+App 顶部「云端登录」里二选一，记录存为同步文件 oral-records.json。
 
-```sql
-create table if not exists public.oral_records (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  data jsonb not null default '[]',
-  updated_at timestamptz default now()
-);
-alter table public.oral_records enable row level security;
-create policy "own records" on public.oral_records
-  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-```
+## 谷歌云盘（自动同步）
+1. 打开 https://console.cloud.google.com 建项目，启用 Google Drive API。
+2. OAuth 同意屏幕选外部，测试用户加自己的谷歌邮箱。
+3. 建 OAuth 客户端（Web 应用），已授权重定向 URI 填：https://localhost/
+4. 把 Client ID 填进 App，点「登录谷歌云盘」授权。之后改记录约3秒自动同步；换手机填同一 Client ID 登录即可。授权约1小时过期，过期重新点登录。
 
-3. 项目 Settings → API，复制 Project URL 和 anon public key。
-4. 打开 App 点「云端登录」，填 URL、anon key、邮箱、密码，点「注册新账号」；去邮箱点确认链接后回来点「登录并同步」。
-5. 以后换手机：装 App，填同样的 URL/key/邮箱/密码登录，记录自动拉下来；本机新增/修改后约3秒自动同步云端。
+## QQ微云（文件同步）
+QQ微云没有对个人开放的同步接口，所以用文件方式：
+- 导出：点「导出到QQ微云」，把 oral-records.json 保存/分享到微云或QQ文件助手。
+- 恢复：换手机点「从文件导入」，选那个文件，记录自动合并（按 id 去重）。
+- 建议定期导出一份留底。
 
-注意：anon key 不是密码，可以填在 App 里；真正保护数据的是邮箱密码+行级安全策略，别人登不进你的账号就看不到记录。删除的记录在多设备合并时可能被另一台旧数据带回，重要数据请定期导出 CSV 备份。
+未登录/未同步时保持本地模式，CSV 导入导出不变。
