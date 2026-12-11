@@ -1150,7 +1150,7 @@
 <body>
 
 <div class="container">
-<div id="cloudBar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#e6f4f4;border:1px solid #bfe3e3;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:14px"><span id="cloudStatus">☁️ 未登录云端（记录只在本机）</span><button type="button" onclick="openCloudModal()" style="border:none;background:#0f6e6e;color:#fff;border-radius:8px;padding:7px 14px;font-weight:700">云端登录</button></div>
+<div id="cloudBar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#e6f4f4;border:1px solid #bfe3e3;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:14px"><span id="cloudStatus">☁️ QQ微云同步（导出/导入文件）</span><button type="button" onclick="openCloudModal()" style="border:none;background:#0f6e6e;color:#fff;border-radius:8px;padding:7px 14px;font-weight:700">QQ微云同步</button></div>
 
   <!-- 标签页 1：新增记录 -->
   <section id="tab-add" class="section active">
@@ -1648,22 +1648,9 @@
 </div>
 
 <div class="modal-mask" id="cloudModal"><div class="modal-box" style="max-width:520px">
-<h3>☁️ 云盘同步（QQ / 谷歌可选）</h3>
-<p class="modal-desc">选一个云盘存记录文件 oral-records.json，换手机登录同一云盘即可恢复。谷歌云盘可自动同步；QQ微云没有开放接口，用导出/导入文件同步（存到微云或发到QQ文件助手）。</p>
-<div style="display:flex;gap:8px;margin:10px 0">
-<button type="button" class="primary-btn" id="provGoogle" onclick="cloudSetProvider('google')">谷歌云盘</button>
-<button type="button" class="secondary-btn" id="provQQ" onclick="cloudSetProvider('qq')">QQ微云</button>
-</div>
-<div id="googleBox">
-<p class="modal-desc">首次：到 Google Cloud 建 OAuth 客户端（Web类型），重定向URI填 https://localhost/ ，把 Client ID 填下面，再点登录授权。以后点登录即可，记录改动后自动同步。</p>
-<input id="gClientId" class="text-input" placeholder="Google OAuth Client ID（xxx.apps.googleusercontent.com）" style="margin:6px 0">
-<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-<button type="button" class="primary-btn" onclick="googleLogin()">登录谷歌云盘</button>
-<button type="button" class="secondary-btn" onclick="cloudSyncNow()">立即同步</button>
-<button type="button" class="secondary-btn" onclick="googleLogout()">退出</button>
-</div></div>
-<div id="qqBox" style="display:none">
-<p class="modal-desc">点「导出到QQ微云」把同步文件保存/分享到微云或QQ；换手机时点「从文件导入」选那个文件，记录自动合并。</p>
+<h3>☁️ QQ微云同步</h3>
+<p class="modal-desc">QQ微云没有对个人开放的同步接口，用文件方式同步：把同步文件 oral-records.json 导出保存/分享到微云或QQ文件助手；换手机时从文件导入，记录自动合并（按 id 去重）。</p>
+<div id="qqBox">
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
 <button type="button" class="primary-btn" onclick="cloudExportFile()">导出到QQ微云</button>
 <button type="button" class="secondary-btn" onclick="document.getElementById('cloudImportFile').click()">从文件导入</button>
@@ -1671,7 +1658,6 @@
 </div></div>
 <input type="file" id="cloudImportFile" accept=".json,application/json" style="display:none" onchange="cloudImportFile(this)">
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-<button type="button" class="secondary-btn" onclick="cloudExportFile()">导出同步文件</button>
 <button type="button" class="secondary-btn" onclick="document.getElementById('cloudModal').classList.remove('show')">关闭</button>
 </div><p class="modal-desc" id="cloudMsg"></p></div></div>
 <div class="toast" id="toast"></div>
@@ -2285,61 +2271,27 @@
     document.getElementById('paidInput').value = '';
     setPayMode('full');
   
-  /* ===== 云盘同步：谷歌云盘(自动) / QQ微云(文件) ===== */
-  var cloudPushTimer=null;
-  function cloudProvider(){return localStorage.getItem('oral_cloud_provider')||'google'}
+  /* ===== QQ微云同步（文件导出/导入） ===== */
   function cloudMsg(t){var e=document.getElementById('cloudMsg');if(e)e.textContent=t;showToast(t)}
-  function gToken(){try{var t=JSON.parse(localStorage.getItem('oral_g_token')||'null');return t&&t.exp>Date.now()?t.token:null}catch(e){return null}}
-  function cloudStatus(){var e=document.getElementById('cloudStatus');if(!e)return;var p=cloudProvider();
-    e.textContent=p==='qq'?'☁️ QQ微云同步（导出/导入文件）':(gToken()?'☁️ 谷歌云盘已登录，记录自动同步':'☁️ 未登录云盘（记录只在本机）')}
-  function cloudSetProvider(p){localStorage.setItem('oral_cloud_provider',p);
-    document.getElementById('googleBox').style.display=p==='google'?'':'none';
-    document.getElementById('qqBox').style.display=p==='qq'?'':'none';
-    document.getElementById('provGoogle').className=p==='google'?'primary-btn':'secondary-btn';
-    document.getElementById('provQQ').className=p==='qq'?'primary-btn':'secondary-btn';cloudStatus()}
-  function openCloudModal(){document.getElementById('gClientId').value=localStorage.getItem('oral_g_client')||'';cloudSetProvider(cloudProvider());document.getElementById('cloudModal').classList.add('show')}
-  function googleLogin(){var cid=document.getElementById('gClientId').value.trim();if(!cid){cloudMsg('先填 Google Client ID');return}
-    localStorage.setItem('oral_g_client',cid);
-    var u='https://accounts.google.com/o/oauth2/v2/auth?client_id='+encodeURIComponent(cid)
-      +'&redirect_uri='+encodeURIComponent('https://localhost/')
-      +'&response_type=token&scope='+encodeURIComponent('https://www.googleapis.com/auth/drive.file')
-      +'&prompt=select_account';
-    location.href=u}
-  function googleLogout(){localStorage.removeItem('oral_g_token');cloudStatus();cloudMsg('已退出谷歌云盘，本机记录保留')}
-  (function(){if(location.hash&&location.hash.indexOf('access_token=')>-1){var m={};location.hash.slice(1).split('&').forEach(function(kv){var a=kv.split('=');m[a[0]]=decodeURIComponent(a[1]||'')});
-    if(m.access_token){localStorage.setItem('oral_g_token',JSON.stringify({token:m.access_token,exp:Date.now()+(parseInt(m.expires_in||'3600')-60)*1000}));localStorage.setItem('oral_cloud_provider','google');history.replaceState(null,'',location.pathname);setTimeout(function(){cloudStatus();cloudSyncNow()},600)}}})();
+  function cloudStatus(){var e=document.getElementById('cloudStatus');if(!e)return;
+    e.textContent='☁️ QQ微云同步（导出/导入文件）'}
+  function openCloudModal(){document.getElementById('cloudModal').classList.add('show')}
   function cloudMerge(cloud,local){var m={},out=[];(cloud||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});(local||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});Object.keys(m).forEach(function(k){out.push(m[k])});return out}
   function cloudApply(merged){localStorage.setItem(STORAGE_KEY,JSON.stringify(merged));memoryFallback=merged.slice();
     if(typeof renderHistory==='function')renderHistory();if(typeof renderStats==='function')renderStats()}
-  function gFetch(url,opts){opts=opts||{};opts.headers=Object.assign({'Authorization':'Bearer '+gToken()},opts.headers||{});
-    return fetch(url,opts).then(function(r){if(!r.ok)throw new Error('谷歌云盘 HTTP '+r.status);return r})}
-  function cloudSyncNow(){if(cloudProvider()==='qq'){cloudMsg('QQ微云请用导出/导入文件同步');return Promise.resolve()}
-    if(!gToken()){cloudMsg('先登录谷歌云盘（授权过期也要重新登录）');return Promise.resolve()}
-    cloudMsg('同步中…');
-    return gFetch("https://www.googleapis.com/drive/v3/files?q="+encodeURIComponent("name='oral-records.json' and trashed=false")+"&fields=files(id,name)")
-    .then(function(r){return r.json()}).then(function(d){var f=d.files&&d.files[0];
-      var get=f?gFetch('https://www.googleapis.com/drive/v3/files/'+f.id+'?alt=media').then(function(r){return r.json()}).catch(function(){return{records:[]}}):Promise.resolve({records:[]});
-      return get.then(function(data){var merged=cloudMerge(data.records||data||[],loadRecords());cloudApply(merged);
-        var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:merged});
-        if(f)return gFetch('https://www.googleapis.com/upload/drive/v3/files/'+f.id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:body});
-        var boundary='oral'+Date.now();var mp='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify({name:'oral-records.json',mimeType:'application/json'})+'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n'+body+'\r\n--'+boundary+'--';
-        return gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body:mp});
-      }).then(function(){cloudMsg('☁️ 谷歌云盘同步完成')})})
-    .catch(function(e){cloudMsg('同步失败：'+e.message)})}
   function cloudExportFile(){var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
     var file;try{file=new File([body],'oral-records.json',{type:'application/json'})}catch(e){}
     if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'口腔登记同步文件'}).catch(function(){});return}
     var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:'application/json'}));a.download='oral-records.json';a.click();
-    cloudMsg('同步文件已导出，存到QQ微云/谷歌云盘即可')}
+    cloudMsg('同步文件已导出，存到QQ微云即可')}
   function cloudImportFile(input){var f=input.files&&input.files[0];if(!f)return;var rd=new FileReader();
     rd.onload=function(){try{var data=JSON.parse(rd.result);var list=Array.isArray(data)?data:data.records;
       if(!Array.isArray(list))throw new Error('文件里没有记录');
       var merged=cloudMerge(list,loadRecords());cloudApply(merged);cloudMsg('☁️ 导入合并完成，共 '+merged.length+' 条');
-      if(cloudProvider()==='google'&&gToken())cloudSyncNow();
     }catch(e){cloudMsg('导入失败：'+e.message)}input.value=''};
     rd.readAsText(f)}
-  function scheduleCloudPush(){if(cloudProvider()!=='google'||!gToken())return;clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(function(){cloudSyncNow()},3000)}
-  cloudStatus(); if(cloudProvider()==='google'&&gToken())setTimeout(function(){cloudSyncNow()},800);
+  function scheduleCloudPush(){}
+  cloudStatus();
 
   document.getElementById('visitDate').value = todayStr();
     document.getElementById('nameSuggest').innerHTML = '';
