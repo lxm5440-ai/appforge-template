@@ -2287,7 +2287,14 @@
   function cloudApply(merged){localStorage.setItem(STORAGE_KEY,JSON.stringify(merged));memoryFallback=merged.slice();
     if(typeof renderHistory==='function')renderHistory();if(typeof renderStats==='function')renderStats()}
   function cloudShowGuide(){var g=document.getElementById('cloudGuide');if(g)g.style.display=''}
-  function oralSyncPlugin(){try{return (window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.OralSync)||null}catch(e){return null}}
+  function oralSyncPlugin(){try{var C=window.Capacitor;if(!C)return null;
+    if(C.Plugins&&C.Plugins.OralSync)return C.Plugins.OralSync;
+    if(C.nativePromise){var wrap={};['shareFile','saveFile','openExternal','ping'].forEach(function(m){wrap[m]=function(opts){return C.nativePromise('OralSync',m,opts||{})}});return wrap}
+    if(C.registerPlugin)return C.registerPlugin('OralSync');
+    return null}catch(e){return null}}
+  function nativeStatus(){var pl=oralSyncPlugin();var e=document.getElementById('cloudStatus');
+    if(pl&&pl.ping){pl.ping({}).then(function(){if(e)e.textContent='☁️ QQ微云同步 v1.0.3（原生导出可用）'}).catch(function(err){if(e)e.textContent='☁️ QQ微云同步 v1.0.3（原生导出异常：'+((err&&err.message)||err)+'）'})}
+    else if(e)e.textContent='☁️ QQ微云同步 v1.0.3（未检测到原生导出，请装最新版）'}
   function openExternalApp(pkg,label){cloudMsg('正在打开'+label+'…');
     var pl=oralSyncPlugin();
     if(pl&&pl.openExternal){pl.openExternal({packageName:pkg,url:'https://www.weiyun.com'}).then(function(){cloudMsg('已打开'+label)}).catch(function(e){cloudMsg('打开失败：'+((e&&e.message)||e)+'，请确认已安装')});return}
@@ -2307,7 +2314,9 @@
   function cloudExportFile(){cloudShowGuide();cloudMsg('正在生成同步文件…');
     var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
     var pl=oralSyncPlugin();
-    if(pl&&pl.shareFile){pl.shareFile({filename:'oral-records.json',content:body}).then(function(){cloudShowGuide();cloudMsg('请选择「QQ微云」或「QQ文件助手」保存同步文件')}).catch(function(e){cloudShowGuide();cloudMsg('导出失败：'+((e&&e.message)||e))});return}
+    if(pl&&pl.shareFile){var doShare=function(){pl.shareFile({filename:'oral-records.json',content:body}).then(function(){cloudShowGuide();cloudMsg('同步文件已存到下载文件夹，请在分享里选「QQ微云」或「QQ文件助手」')}).catch(function(e){cloudShowGuide();cloudMsg('分享失败：'+((e&&e.message)||e)+'；文件已在下载文件夹，可手动上传微云')})};
+      if(pl.saveFile){pl.saveFile({filename:'oral-records.json',content:body,mimeType:'application/json'}).then(doShare).catch(doShare)}else doShare();return}
+    if(window.Capacitor){cloudShowGuide();cloudMsg('原生导出不可用：请确认装的是最新版 v1.0.3，覆盖安装后再试');return}
     var file;try{file=new File([body],'oral-records.json',{type:'application/json'})}catch(e){}
     if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
       navigator.share({files:[file],title:'口腔登记同步文件'}).then(function(){cloudShowGuide();cloudMsg('已分享，确认存进微云')}).catch(function(){cloudShowGuide();cloudMsg('已取消分享，可再点导出')});return}
@@ -2320,7 +2329,7 @@
     }catch(e){cloudMsg('导入失败：'+e.message)}input.value=''};
     rd.readAsText(f)}
   function scheduleCloudPush(){}
-  cloudStatus();
+  cloudStatus();nativeStatus();
 
   document.getElementById('visitDate').value = todayStr();
     document.getElementById('nameSuggest').innerHTML = '';
@@ -2867,6 +2876,7 @@
     try {
       var csv = buildCSVContent(targetList);
       if (nativeSaveFile(filename, csv, 'text/csv', (label || '') + 'CSV ')) return;
+      if (window.Capacitor) { showToast('原生导出不可用，请覆盖安装最新版 v1.0.3'); return; }
       var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -2879,7 +2889,7 @@
       markBackupActivity();
       showToast((label || '') + 'CSV 表格已导出');
     } catch (e) {
-      copyCSVText(targetList, label);
+      showToast('导出失败：'+((e&&e.message)||e));
     }
   }
 

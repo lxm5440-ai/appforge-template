@@ -23,6 +23,9 @@ import java.nio.charset.StandardCharsets;
 public class OralSyncPlugin extends Plugin {
 
     @PluginMethod
+    public void ping(PluginCall call) { call.resolve(new JSObject().put("ok", true)); }
+
+    @PluginMethod
     public void shareFile(PluginCall call) {
         String filename = call.getString("filename", "oral-records.json");
         String content = call.getString("content", "");
