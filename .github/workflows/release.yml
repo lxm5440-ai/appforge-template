@@ -1,0 +1,62 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '构建运行 ID（产物来源）'
+        required: true
+        default: '48847504052'
+      tag:
+        description: 'Release 标签'
+        required: true
+        default: 'v1.0.4'
+      target:
+        description: '标签指向的提交或分支'
+        required: true
+        default: '98df726'
+      title:
+        description: 'Release 标题'
+        required: true
+        default: '口腔就诊登记工具 v1.0.4'
+      notes:
+        description: 'Release 说明（附加）'
+        required: false
+        default: '本版修复：微云代码移出 resetForm 到顶层，修复导出失败 / 微云点不了。'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish APK release
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: APK-Instalable
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          TITLE: ${{ inputs.title }}
+          NOTES: ${{ inputs.notes }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          ls -la
+          APK="$(find . -maxdepth 2 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          echo "APK: $APK"
+          FULL_TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET" --jq .sha)"
+          echo "Target: $FULL_TARGET"
+          FULL_NOTES="$NOTES
+
+          下载 APK 后直接安装即可。
+          构建记录：https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$FULL_TARGET" --title "$TITLE" --notes "$FULL_NOTES"
