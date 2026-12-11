@@ -1647,7 +1647,7 @@
   </div>
 </div>
 
-<div class="modal-mask" id="cloudModal"><div class="modal-box" style="max-width:520px">
+<div class="modal-mask" id="cloudModal"><div class="modal-card" style="max-width:520px;max-height:90vh;overflow:auto">
 <h3>☁️ QQ微云同步</h3>
 <p class="modal-desc">QQ微云没有对个人开放的同步接口，用文件方式同步：把同步文件 oral-records.json 导出保存/分享到微云或QQ文件助手；换手机时从文件导入，记录自动合并（按 id 去重）。</p>
 <div id="qqBox">
@@ -2287,22 +2287,24 @@
   function cloudApply(merged){localStorage.setItem(STORAGE_KEY,JSON.stringify(merged));memoryFallback=merged.slice();
     if(typeof renderHistory==='function')renderHistory();if(typeof renderStats==='function')renderStats()}
   function cloudShowGuide(){var g=document.getElementById('cloudGuide');if(g)g.style.display=''}
-  function openWithFallback(url,fallback){var t=Date.now();location.href=url;
-    setTimeout(function(){if(!document.hidden&&Date.now()-t<2500)window.open(fallback,'_blank')},1800)}
-  function openQQBrowserWeiyun(){cloudMsg('正在用QQ浏览器打开微云…');
-    openWithFallback('intent://www.weiyun.com/#Intent;scheme=https;package=com.tencent.mtt;end','https://www.weiyun.com')}
-  function openWeiyunApp(){cloudMsg('正在打开微云App…');
-    openWithFallback('intent://#Intent;package=com.tencent.weiyun;end','https://www.weiyun.com')}
-  function openQQApp(){cloudMsg('正在打开QQ，在消息里找「文件助手」…');
-    openWithFallback('intent://#Intent;package=com.tencent.mobileqq;end','https://www.weiyun.com')}
-  function cloudExportFile(){var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
+  function oralSyncPlugin(){try{return (window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.OralSync)||null}catch(e){return null}}
+  function openExternalApp(pkg,label){cloudMsg('正在打开'+label+'…');
+    var pl=oralSyncPlugin();
+    if(pl&&pl.openExternal){pl.openExternal({packageName:pkg,url:'https://www.weiyun.com'}).then(function(){cloudMsg('已打开'+label)}).catch(function(e){cloudMsg('打开失败：'+((e&&e.message)||e)+'，请确认已安装')});return}
+    var w=window.open('https://www.weiyun.com','_blank');
+    cloudMsg(w?'已在浏览器打开微云网页':'当前环境打不开，请手动打开QQ浏览器进 weiyun.com')}
+  function openQQBrowserWeiyun(){openExternalApp('com.tencent.mtt','QQ浏览器微云')}
+  function openWeiyunApp(){openExternalApp('com.tencent.weiyun','微云App')}
+  function openQQApp(){openExternalApp('com.tencent.mobileqq','QQ（找文件助手）')}
+  function cloudExportFile(){cloudShowGuide();cloudMsg('正在生成同步文件…');
+    var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
+    var pl=oralSyncPlugin();
+    if(pl&&pl.shareFile){pl.shareFile({filename:'oral-records.json',content:body}).then(function(){cloudShowGuide();cloudMsg('请选择「QQ微云」或「QQ文件助手」保存同步文件')}).catch(function(e){cloudShowGuide();cloudMsg('导出失败：'+((e&&e.message)||e))});return}
     var file;try{file=new File([body],'oral-records.json',{type:'application/json'})}catch(e){}
-    cloudShowGuide();
     if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
-      cloudMsg('请选择「QQ微云」或「QQ文件助手」发送同步文件');
-      navigator.share({files:[file],title:'口腔登记同步文件'}).then(function(){cloudShowGuide();cloudMsg('已分享，点下面按钮确认存进微云')}).catch(function(){cloudShowGuide()});return}
-    var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:'application/json'}));a.download='oral-records.json';a.click();
-    cloudMsg('同步文件已导出，按下面引导存到QQ微云')}
+      navigator.share({files:[file],title:'口腔登记同步文件'}).then(function(){cloudShowGuide();cloudMsg('已分享，确认存进微云')}).catch(function(){cloudShowGuide();cloudMsg('已取消分享，可再点导出')});return}
+    try{var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:'application/json'}));a.download='oral-records.json';document.body.appendChild(a);a.click();a.remove();
+      cloudMsg('同步文件已导出，按下面引导存到QQ微云')}catch(e){cloudMsg('导出失败：'+e.message)}}
   function cloudImportFile(input){var f=input.files&&input.files[0];if(!f)return;var rd=new FileReader();
     rd.onload=function(){try{var data=JSON.parse(rd.result);var list=Array.isArray(data)?data:data.records;
       if(!Array.isArray(list))throw new Error('文件里没有记录');
