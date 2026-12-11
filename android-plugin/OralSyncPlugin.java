@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -95,15 +96,45 @@ public class OralSyncPlugin extends Plugin {
         // Android 10+: save straight into public Downloads, no permission needed
         if (Build.VERSION.SDK_INT >= 29) {
             try {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
-                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
-                Uri item = activity.getContentResolver().insert(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (item == null) throw new Exception("创建文件失败");
-                try (OutputStream out = activity.getContentResolver().openOutputStream(item)) {
-                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                // Overwrite the same Downloads file instead of piling up
+                // "oral-records (1).json" copies on every auto-backup.
+                Uri item = null;
+                try (Cursor c = activity.getContentResolver().query(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        new String[]{MediaStore.Downloads._ID},
+                        MediaStore.Downloads.DISPLAY_NAME + "=? AND "
+                                + MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+                        new String[]{filename, Environment.DIRECTORY_DOWNLOADS + "%"},
+                        null)) {
+                    if (c != null && c.moveToFirst()) {
+                        item = Uri.withAppendedPath(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                String.valueOf(c.getLong(0)));
+                    }
+                } catch (Exception ignored) { item = null; }
+                if (item != null) {
+                    try (OutputStream out = activity.getContentResolver()
+                            .openOutputStream(item, "wt")) {
+                        if (out == null) throw new Exception("打开已有文件失败");
+                        out.write(content.getBytes(StandardCharsets.UTF_8));
+                    } catch (Exception e) {
+                        // Stale/foreign entry: drop it and recreate below.
+                        try { activity.getContentResolver().delete(item, null, null); }
+                        catch (Exception ignored) { }
+                        item = null;
+                    }
+                }
+                if (item == null) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    item = activity.getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (item == null) throw new Exception("创建文件失败");
+                    try (OutputStream out = activity.getContentResolver().openOutputStream(item)) {
+                        out.write(content.getBytes(StandardCharsets.UTF_8));
+                    }
                 }
                 JSObject ret = new JSObject();
                 ret.put("path", "下载/" + filename);
