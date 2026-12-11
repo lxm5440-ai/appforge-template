@@ -1150,6 +1150,8 @@
 <body>
 
 <div class="container">
+<div id="cloudBar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#e6f4f4;border:1px solid #bfe3e3;border-radius:12px;padding:10px 14px;margin:10px 0;font-size:14px"><span id="cloudStatus">☁️ 未登录云端（记录只在本机）</span><button type="button" onclick="openCloudModal()" style="border:none;background:#0f6e6e;color:#fff;border-radius:8px;padding:7px 14px;font-weight:700">云端登录</button></div>
+
   <!-- 标签页 1：新增记录 -->
   <section id="tab-add" class="section active">
     <div class="page-header">
@@ -1645,6 +1647,20 @@
   </div>
 </div>
 
+<div class="modal-mask" id="cloudModal"><div class="modal-box" style="max-width:520px">
+<h3>☁️ 云端登录 / 同步</h3>
+<p class="modal-desc">免费方案：Supabase。首次需建一个免费项目，把项目 URL 和 anon key 填下面，再注册邮箱账号；以后换手机填同样的三项登录，记录自动同步。建表 SQL 见说明文件。</p>
+<input id="cloudUrl" class="text-input" placeholder="Supabase 项目 URL，如 https://xxxx.supabase.co" style="margin:6px 0">
+<input id="cloudKey" class="text-input" placeholder="anon public key" style="margin:6px 0">
+<input id="cloudEmail" class="text-input" type="email" placeholder="邮箱" style="margin:6px 0">
+<input id="cloudPass" class="text-input" type="password" placeholder="密码（至少6位）" style="margin:6px 0">
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+<button type="button" class="primary-btn" onclick="cloudAuth(false)">登录并同步</button>
+<button type="button" class="secondary-btn" onclick="cloudAuth(true)">注册新账号</button>
+<button type="button" class="secondary-btn" onclick="cloudSyncNow()">立即同步</button>
+<button type="button" class="secondary-btn" onclick="cloudLogout()">退出登录</button>
+<button type="button" class="secondary-btn" onclick="document.getElementById('cloudModal').classList.remove('show')">关闭</button>
+</div><p class="modal-desc" id="cloudMsg"></p></div></div>
 <div class="toast" id="toast"></div>
 <div class="undo-bar" id="undoBar"><span id="undoText"></span><button type="button" onclick="runUndo()">撤销</button></div>
 
@@ -1826,7 +1842,7 @@
     } catch (e) {
       showToast('提示：当前环境未开启本地存储，退出后数据可能不保留');
     }
-    if (typeof scheduleSnapshot === 'function') scheduleSnapshot();
+    if (typeof scheduleSnapshot === 'function') scheduleSnapshot(); if (typeof scheduleCloudPush === 'function') scheduleCloudPush();
   }
 
   function showToast(msg) {
@@ -2255,7 +2271,37 @@
     document.getElementById('amountInput').value = '';
     document.getElementById('paidInput').value = '';
     setPayMode('full');
-    document.getElementById('visitDate').value = todayStr();
+  
+  /* ===== 云端登录同步 (Supabase 免费) ===== */
+  var cloudPushTimer=null;
+  function cloudCfg(){try{return JSON.parse(localStorage.getItem('oral_cloud_cfg')||'{}')}catch(e){return{}}}
+  function cloudSess(){try{return JSON.parse(localStorage.getItem('oral_cloud_session')||'null')}catch(e){return null}}
+  function cloudMsg(t){var e=document.getElementById('cloudMsg');if(e)e.textContent=t;showToast(t)}
+  function cloudStatus(){var s=cloudSess(),e=document.getElementById('cloudStatus');if(e)e.textContent=s&&s.user?('☁️ 已登录 '+(s.user.email||'')+'，记录自动同步云端'):'☁️ 未登录云端（记录只在本机）'}
+  function openCloudModal(){var c=cloudCfg();document.getElementById('cloudUrl').value=c.url||'';document.getElementById('cloudKey').value=c.key||'';document.getElementById('cloudModal').classList.add('show')}
+  function cloudSaveCfg(){var c={url:document.getElementById('cloudUrl').value.trim().replace(/\/+$/,''),key:document.getElementById('cloudKey').value.trim()};localStorage.setItem('oral_cloud_cfg',JSON.stringify(c));return c}
+  function cloudFetch(path,opts){var c=cloudCfg(),s=cloudSess();opts=opts||{};opts.headers=Object.assign({'apikey':c.key,'Content-Type':'application/json','Authorization':'Bearer '+((s&&s.access_token)||c.key)},opts.headers||{});return fetch(c.url+path,opts).then(function(r){return r.text().then(function(t){var d;try{d=t?JSON.parse(t):{}}catch(e){d={message:t}}if(!r.ok)throw new Error(d.msg||d.message||d.error_description||('HTTP '+r.status));return d})})}
+  function cloudAuth(signup){var c=cloudSaveCfg();if(!c.url||!c.key){cloudMsg('先填项目 URL 和 anon key');return}
+    var email=document.getElementById('cloudEmail').value.trim(),pass=document.getElementById('cloudPass').value;
+    if(!email||pass.length<6){cloudMsg('填邮箱和至少6位密码');return}
+    cloudMsg(signup?'注册中…':'登录中…');
+    cloudFetch(signup?'/auth/v1/signup':'/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:email,password:pass})})
+    .then(function(d){if(d.access_token){localStorage.setItem('oral_cloud_session',JSON.stringify(d));cloudStatus();cloudMsg('登录成功，同步中…');return cloudSyncNow()}cloudMsg('注册成功，请到邮箱点确认链接后再登录')})
+    .catch(function(e){cloudMsg('失败：'+e.message)})}
+  function cloudLogout(){localStorage.removeItem('oral_cloud_session');cloudStatus();cloudMsg('已退出云端，本机记录保留')}
+  function cloudMerge(cloud,local){var m={},out=[];(cloud||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});(local||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});Object.keys(m).forEach(function(k){out.push(m[k])});return out}
+  function cloudSyncNow(){var s=cloudSess();if(!s||!s.user){cloudMsg('先登录云端');return Promise.resolve()}
+    return cloudFetch('/rest/v1/oral_records?select=data&user_id=eq.'+s.user.id)
+    .then(function(rows){var merged=cloudMerge(rows&&rows[0]?rows[0].data:[],loadRecords());
+      localStorage.setItem(STORAGE_KEY,JSON.stringify(merged));memoryFallback=merged.slice();
+      if(typeof renderHistory==='function')renderHistory(); if(typeof renderStats==='function')renderStats();
+      return cloudFetch('/rest/v1/oral_records?on_conflict=user_id',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates'},body:JSON.stringify({user_id:s.user.id,data:merged,updated_at:new Date().toISOString()})})
+      .then(function(){cloudMsg('☁️ 同步完成，共 '+merged.length+' 条')})})
+    .catch(function(e){cloudMsg('同步失败：'+e.message+'（检查是否已建表 oral_records）')})}
+  function scheduleCloudPush(){if(!cloudSess())return;clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(function(){cloudSyncNow()},3000)}
+  cloudStatus(); if(cloudSess())setTimeout(function(){cloudSyncNow()},800);
+
+  document.getElementById('visitDate').value = todayStr();
     document.getElementById('nameSuggest').innerHTML = '';
     selectGender('男');
     clearSelectedTeeth();
