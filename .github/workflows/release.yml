@@ -53,10 +53,18 @@ jobs:
           APK="$(find . -maxdepth 2 -name '*.apk' -print -quit)"
           test -n "$APK"
           echo "APK: $APK"
+          # GitHub 会去掉附件名中的中文，改用英文文件名保证直链干净
+          RENAMED="oral-register-$TAG.apk"
+          cp "$APK" "$RENAMED"
           FULL_TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET" --jq .sha)"
           echo "Target: $FULL_TARGET"
           FULL_NOTES="$NOTES
 
           下载 APK 后直接安装即可。
           构建记录：https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
-          gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --target "$FULL_TARGET" --title "$TITLE" --notes "$FULL_NOTES"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RENAMED" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release delete-asset "$TAG" "-$TAG.apk" --repo "$GITHUB_REPOSITORY" --yes || true
+          else
+            gh release create "$TAG" "$RENAMED" --repo "$GITHUB_REPOSITORY" --target "$FULL_TARGET" --title "$TITLE" --notes "$FULL_NOTES"
+          fi
