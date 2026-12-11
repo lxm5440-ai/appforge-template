@@ -1654,7 +1654,14 @@
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
 <button type="button" class="primary-btn" onclick="cloudExportFile()">导出到QQ微云</button>
 <button type="button" class="secondary-btn" onclick="document.getElementById('cloudImportFile').click()">从文件导入</button>
-<button type="button" class="secondary-btn" onclick="window.open('https://www.weiyun.com','_blank')">打开微云</button>
+<button type="button" class="secondary-btn" onclick="openQQBrowserWeiyun()">打开QQ浏览器微云</button>
+</div></div>
+<div id="cloudGuide" style="display:none;margin-top:12px;background:#e6f4f4;border:1px solid #bfe3e3;border-radius:12px;padding:10px 14px">
+<p class="modal-desc" style="margin:0 0 8px"><b>下一步：把 oral-records.json 存进微云</b><br>1. 分享时选「QQ微云」或「QQ文件助手」发送；<br>2. 或点下面按钮打开 QQ浏览器微云，登录后上传刚导出的文件；<br>3. 换手机时在微云下载该文件，回来点「从文件导入」。</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button type="button" class="primary-btn" onclick="openQQBrowserWeiyun()">QQ浏览器打开微云</button>
+<button type="button" class="secondary-btn" onclick="openWeiyunApp()">打开微云App</button>
+<button type="button" class="secondary-btn" onclick="openQQApp()">打开QQ文件助手</button>
 </div></div>
 <input type="file" id="cloudImportFile" accept=".json,application/json" style="display:none" onchange="cloudImportFile(this)">
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -2279,11 +2286,23 @@
   function cloudMerge(cloud,local){var m={},out=[];(cloud||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});(local||[]).forEach(function(r){if(r&&r.id)m[r.id]=r});Object.keys(m).forEach(function(k){out.push(m[k])});return out}
   function cloudApply(merged){localStorage.setItem(STORAGE_KEY,JSON.stringify(merged));memoryFallback=merged.slice();
     if(typeof renderHistory==='function')renderHistory();if(typeof renderStats==='function')renderStats()}
+  function cloudShowGuide(){var g=document.getElementById('cloudGuide');if(g)g.style.display=''}
+  function openWithFallback(url,fallback){var t=Date.now();location.href=url;
+    setTimeout(function(){if(!document.hidden&&Date.now()-t<2500)window.open(fallback,'_blank')},1800)}
+  function openQQBrowserWeiyun(){cloudMsg('正在用QQ浏览器打开微云…');
+    openWithFallback('intent://www.weiyun.com/#Intent;scheme=https;package=com.tencent.mtt;end','https://www.weiyun.com')}
+  function openWeiyunApp(){cloudMsg('正在打开微云App…');
+    openWithFallback('intent://#Intent;package=com.tencent.weiyun;end','https://www.weiyun.com')}
+  function openQQApp(){cloudMsg('正在打开QQ，在消息里找「文件助手」…');
+    openWithFallback('intent://#Intent;package=com.tencent.mobileqq;end','https://www.weiyun.com')}
   function cloudExportFile(){var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
     var file;try{file=new File([body],'oral-records.json',{type:'application/json'})}catch(e){}
-    if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'口腔登记同步文件'}).catch(function(){});return}
+    cloudShowGuide();
+    if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+      cloudMsg('请选择「QQ微云」或「QQ文件助手」发送同步文件');
+      navigator.share({files:[file],title:'口腔登记同步文件'}).then(function(){cloudShowGuide();cloudMsg('已分享，点下面按钮确认存进微云')}).catch(function(){cloudShowGuide()});return}
     var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:'application/json'}));a.download='oral-records.json';a.click();
-    cloudMsg('同步文件已导出，存到QQ微云即可')}
+    cloudMsg('同步文件已导出，按下面引导存到QQ微云')}
   function cloudImportFile(input){var f=input.files&&input.files[0];if(!f)return;var rd=new FileReader();
     rd.onload=function(){try{var data=JSON.parse(rd.result);var list=Array.isArray(data)?data:data.records;
       if(!Array.isArray(list))throw new Error('文件里没有记录');
