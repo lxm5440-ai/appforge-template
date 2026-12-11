@@ -1,8 +1,8 @@
 {
   "appId": "io.github.lxm5440.oralregister",
   "appName": "口腔就诊登记工具",
-  "version": "1.0.1",
-  "versionCode": 2,
+  "version": "1.0.2",
+  "versionCode": 3,
   "description": "口腔就诊登记工具",
   "author": {
     "name": "lxm5440-ai",

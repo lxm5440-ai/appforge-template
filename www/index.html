@@ -2296,6 +2296,14 @@
   function openQQBrowserWeiyun(){openExternalApp('com.tencent.mtt','QQ浏览器微云')}
   function openWeiyunApp(){openExternalApp('com.tencent.weiyun','微云App')}
   function openQQApp(){openExternalApp('com.tencent.mobileqq','QQ（找文件助手）')}
+  function nativeSaveFile(filename,content,mimeType,okLabel){
+    var pl=oralSyncPlugin();
+    if(pl&&pl.saveFile){showToast('正在导出…');
+      pl.saveFile({filename:filename,content:content,mimeType:mimeType}).then(function(r){
+        markBackupActivity();showToast((okLabel||'')+'已保存到 '+(r&&r.path?r.path:'下载文件夹'));
+      }).catch(function(e){showToast('导出失败：'+((e&&e.message)||e))});
+      return true}
+    return false}
   function cloudExportFile(){cloudShowGuide();cloudMsg('正在生成同步文件…');
     var body=JSON.stringify({app:'dental-record',version:1,exportedAt:new Date().toISOString(),records:loadRecords()},null,2);
     var pl=oralSyncPlugin();
@@ -2858,6 +2866,7 @@
     }
     try {
       var csv = buildCSVContent(targetList);
+      if (nativeSaveFile(filename, csv, 'text/csv', (label || '') + 'CSV ')) return;
       var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -4299,6 +4308,7 @@
   }
   function backupDownload() {
     try {
+      if (nativeSaveFile('牙科记录备份-' + todayStr() + '.json', document.getElementById('backupText').value, 'application/json', '备份 ')) return;
       var blob = new Blob([document.getElementById('backupText').value], { type: 'application/json' });
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);

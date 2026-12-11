@@ -26,6 +26,7 @@ public class OralSyncPlugin extends Plugin {
     public void shareFile(PluginCall call) {
         String filename = call.getString("filename", "oral-records.json");
         String content = call.getString("content", "");
+        String mimeType = call.getString("mimeType", "application/json");
         Activity activity = getActivity();
         if (activity == null) { call.reject("界面未就绪，请重试"); return; }
         Uri uri = null;
@@ -49,7 +50,7 @@ public class OralSyncPlugin extends Plugin {
             try {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
-                values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
                 values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
                 Uri item = activity.getContentResolver().insert(
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -66,7 +67,7 @@ public class OralSyncPlugin extends Plugin {
         if (uri == null) { call.reject("同步文件生成失败：" + lastError); return; }
         try {
             Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("application/json");
+            send.setType(mimeType);
             send.putExtra(Intent.EXTRA_STREAM, uri);
             send.putExtra(Intent.EXTRA_TITLE, filename);
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -78,6 +79,52 @@ public class OralSyncPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("打开分享失败：" + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String filename = call.getString("filename", "oral-records.csv");
+        String content = call.getString("content", "");
+        String mimeType = call.getString("mimeType", "text/csv");
+        Activity activity = getActivity();
+        if (activity == null) { call.reject("界面未就绪，请重试"); return; }
+        // Android 10+: save straight into public Downloads, no permission needed
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri item = activity.getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (item == null) throw new Exception("创建文件失败");
+                try (OutputStream out = activity.getContentResolver().openOutputStream(item)) {
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                }
+                JSObject ret = new JSObject();
+                ret.put("path", "下载/" + filename);
+                call.resolve(ret);
+                return;
+            } catch (Exception e) {
+                call.reject("保存失败：" + e.getMessage());
+                return;
+            }
+        }
+        // Older Android: app external files dir (visible in file manager)
+        try {
+            File dir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = activity.getFilesDir();
+            if (!dir.exists()) dir.mkdirs();
+            File file = new File(dir, filename);
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            JSObject ret = new JSObject();
+            ret.put("path", file.getAbsolutePath());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("保存失败：" + e.getMessage());
         }
     }
 
