@@ -215,13 +215,67 @@ jobs:
             node scripts/generate-icons.js "${{ steps.cfg.outputs.appName }}" "#0a0f1d" || echo "Script generador no disponible"
           fi
 
-      - name: Compilar APK
-        working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-
-      - name: Renombrar APK
+      - name: 配置固定 release 签名（缺 Secret 直接失败，绝不退回临时 debug 签名）
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
-          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
+          set -euo pipefail
+          for v in ANDROID_RELEASE_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD; do
+            if [ -z "${!v:-}" ]; then
+              echo "::error::缺少仓库 Secret $v，无法用固定签名构建。请在仓库 Settings -> Secrets and variables -> Actions 添加四个 ANDROID_RELEASE_* Secret 后重跑。"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore"
+          python3 <<'PYEOF'
+          import re
+          p = 'android/app/build.gradle'
+          s = open(p).read()
+          assert 'signingConfigs' not in s, 'build.gradle already has signingConfigs'
+          signing = (
+              '    signingConfigs {\n'
+              '        release {\n'
+              '            storeFile file(System.getenv("RELEASE_KEYSTORE_PATH"))\n'
+              '            storePassword System.getenv("ANDROID_RELEASE_STORE_PASSWORD")\n'
+              '            keyAlias System.getenv("ANDROID_RELEASE_KEY_ALIAS")\n'
+              '            keyPassword System.getenv("ANDROID_RELEASE_KEY_PASSWORD")\n'
+              '        }\n'
+              '    }\n'
+          )
+          s2, n = re.subn(r'(?m)^(\s*)buildTypes\s*\{', signing + r'\1buildTypes {', s, count=1)
+          assert n == 1, 'buildTypes not found'
+          s3, n = re.subn(r'(buildTypes\s*\{\s*release\s*\{)', r'\1\n            signingConfig signingConfigs.release', s2, count=1)
+          assert n == 1, 'buildTypes.release not found'
+          open(p, 'w').write(s3)
+          print('release signing injected into android/app/build.gradle')
+          PYEOF
+          grep -A3 'signingConfigs' android/app/build.gradle | head -5
+
+      - name: Compilar APK (release, fixed signing)
+        working-directory: android
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Renombrar APK and verify signing
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -1)
+          test -n "$APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/apksigner.txt
+          if grep -qi 'CN=Android Debug' /tmp/apksigner.txt; then
+            echo "::error::APK is still Android Debug signed, refusing to publish"
+            exit 1
+          fi
+          grep -E 'Signer #1 certificate (DN|SHA-256 digest)' /tmp/apksigner.txt || true
           cp "$APK" "${{ steps.cfg.outputs.safeName }}-v${{ steps.cfg.outputs.version }}.apk"
 
       - uses: actions/upload-artifact@v4
