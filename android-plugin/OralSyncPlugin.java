@@ -162,6 +162,51 @@ public class OralSyncPlugin extends Plugin {
         }
     }
 
+    // Aperio 插件直连录入：收件箱文件放在本应用外部文件目录
+    // (Android/data/io.github.lxm5440.oralregister/files/oral-inbox.json)，
+    // Aperio 写入、这里读走并删除；录入后 JS 写回执 oral-ack.json 供插件验证。
+    private File inboxDir() {
+        Activity activity = getActivity();
+        File dir = activity != null ? activity.getExternalFilesDir(null) : null;
+        if (dir == null && activity != null) dir = activity.getFilesDir();
+        return dir;
+    }
+
+    @PluginMethod
+    public void consumeInbox(PluginCall call) {
+        try {
+            File dir = inboxDir();
+            if (dir == null) { call.resolve(new JSObject().put("content", "")); return; }
+            File file = new File(dir, "oral-inbox.json");
+            if (!file.exists()) { call.resolve(new JSObject().put("content", "")); return; }
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            String content = new String(bytes, StandardCharsets.UTF_8);
+            // 先删除再返回，避免 JS 处理中途被下一次轮询重复消费；
+            // 记录带唯一 id，JS 侧还会按 id 去重。
+            file.delete();
+            call.resolve(new JSObject().put("content", content));
+        } catch (Exception e) {
+            call.reject("读取收件箱失败：" + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void writeAck(PluginCall call) {
+        String content = call.getString("content", "");
+        try {
+            File dir = inboxDir();
+            if (dir == null) { call.reject("回执目录不可用"); return; }
+            if (!dir.exists()) dir.mkdirs();
+            File file = new File(dir, "oral-ack.json");
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+            }
+            call.resolve(new JSObject().put("ok", true));
+        } catch (Exception e) {
+            call.reject("写回执失败：" + e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void openExternal(PluginCall call) {
         String pkg = call.getString("packageName", "");
