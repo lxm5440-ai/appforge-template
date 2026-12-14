@@ -23,8 +23,72 @@ import java.nio.charset.StandardCharsets;
 @CapacitorPlugin(name = "OralSync")
 public class OralSyncPlugin extends Plugin {
 
+    /**
+     * v1.1.0 原生直连：应用一打开就建 Download 握手文件并启动轮询前台服务，
+     * 之后 Aperio 写 Download/oral-inbox.json 即可零界面录入/查询，
+     * 不用再打开本应用界面。数据执行以原生镜像 oral-store.json 为准，
+     * WebView 通过 syncStore/getStore 与镜像合并。
+     */
+    @Override
+    public void load() {
+        super.load();
+        try {
+            final android.content.Context ctx = getContext();
+            if (ctx == null) return;
+            OralStore.startService(ctx);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        OralStore.ensureHandshakeFiles(ctx);
+                        OralStore.processInbox(ctx);
+                    } catch (Exception ignored) { }
+                }
+            }, "oral-inbox-init").start();
+        } catch (Exception ignored) { }
+    }
+
     @PluginMethod
     public void ping(PluginCall call) { call.resolve(new JSObject().put("ok", true)); }
+
+    /** WebView 把 localStorage 全量（records+trash+baseUpdatedAt）同步到原生镜像，返回合并后的镜像。 */
+    @PluginMethod
+    public void syncStore(PluginCall call) {
+        String content = call.getString("content", "");
+        try {
+            android.content.Context ctx = getContext();
+            if (ctx == null) { call.reject("界面未就绪，请重试"); return; }
+            OralStore.ensureHandshakeFiles(ctx);
+            OralStore.startService(ctx);
+            // 先执行可能待处理的收件箱，再合并，避免原生新记录被全量同步冲掉。
+            OralStore.processInbox(ctx);
+            String merged = OralStore.syncFromWeb(ctx, content);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("content", merged);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("同步到原生镜像失败：" + e.getMessage());
+        }
+    }
+
+    /** WebView 拉原生镜像合并进 localStorage（原生直连录入的记录靠这个进界面）。 */
+    @PluginMethod
+    public void getStore(PluginCall call) {
+        try {
+            android.content.Context ctx = getContext();
+            if (ctx == null) { call.reject("界面未就绪，请重试"); return; }
+            OralStore.ensureHandshakeFiles(ctx);
+            OralStore.startService(ctx);
+            OralStore.processInbox(ctx);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("content", OralStore.getStoreJson(ctx));
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("读取原生镜像失败：" + e.getMessage());
+        }
+    }
 
     @PluginMethod
     public void shareFile(PluginCall call) {
