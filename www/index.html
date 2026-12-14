@@ -5107,15 +5107,145 @@
     setHistoryFilter('all');
   }
 
-  /* ===== Aperio 插件直连录入（收件箱） =====
-     Aperio 把记录 JSON 写到本应用外部文件目录 oral-inbox.json，
-     这里轮询读走、按 id 去重后写入 localStorage，再写回执 oral-ack.json，
+  /* ===== Aperio 插件直连（收件箱 v2：录入 + 指令） =====
+     Aperio 把 JSON 写到本应用外部文件目录 oral-inbox.json：
+     records=待录入记录，commands=查询/修改/删除/收款/统计指令。
+     这里轮询读走执行，写回执 oral-ack.json（ids + results），
      插件读到回执才报成功。不模拟点击、不走界面自动化。 */
   var inboxBusy = false;
-  function inboxAck(ids, errors) {
+  function inboxAck(ids, errors, results) {
     var pl = oralSyncPlugin();
     if (!pl || !pl.writeAck) return;
-    pl.writeAck({ content: JSON.stringify({ ids: ids, errors: errors || [], at: new Date().toISOString() }) }).catch(function () {});
+    pl.writeAck({ content: JSON.stringify({ ids: ids, errors: errors || [], results: results || {}, at: new Date().toISOString() }) }).catch(function () {});
+  }
+  function inboxFind(records, cmd) {
+    if (cmd.id) {
+      var byId = records.filter(function (r) { return r.id === cmd.id; });
+      return byId;
+    }
+    return records.filter(function (r) {
+      if (cmd.matchName && r.name !== cmd.matchName) return false;
+      if (cmd.matchDate && String(r.createdAt || '').slice(0, 10) !== cmd.matchDate) return false;
+      return true;
+    });
+  }
+  function inboxSummary(r) {
+    return {
+      id: r.id, name: r.name, phone: r.phone || '', gender: r.gender || '',
+      age: r.age || '', teeth: r.teeth || [], planGroups: r.planGroups || [],
+      treatment: r.treatment || '', amount: Number(r.amount) || 0,
+      paid: r.paid == null ? null : Number(r.paid), owed: owedOf(r),
+      date: String(r.createdAt || '').slice(0, 10), createdAt: r.createdAt || '',
+      anon: !!r.anon, payLog: r.payLog || []
+    };
+  }
+  function inboxAmbiguous(found) {
+    return {
+      ok: false, ambiguous: true,
+      candidates: found.slice(0, 10).map(inboxSummary),
+      message: '匹配到 ' + found.length + ' 条记录，没有执行。请让用户选一条（带就诊日期或 id）再试。'
+    };
+  }
+  function runInboxCommand(records, cmd) {
+    var op = cmd.op;
+    if (op === 'query') {
+      var kw = String(cmd.keyword || '').toLowerCase();
+      var list = records.filter(function (r) {
+        if (cmd.month && (r.yearMonth || String(r.createdAt || '').slice(0, 7)) !== cmd.month) return false;
+        if (cmd.owedOnly && owedOf(r) <= 0) return false;
+        if (!kw) return true;
+        var hay = [r.name, r.initials || getNameInitials(r.name), r.phone, r.age,
+          (r.teeth || []).join(' '), r.treatment,
+          (r.planGroups || []).map(function (g) { return g.treatment || ''; }).join(' ')
+        ].join(' ').toLowerCase();
+        return hay.indexOf(kw) !== -1;
+      });
+      var limit = Math.min(Math.max(Number(cmd.limit) || 20, 1), 50);
+      return {
+        ok: true, total: list.length,
+        records: list.slice(0, limit).map(inboxSummary),
+        message: '查到 ' + list.length + ' 条' + (list.length > limit ? '，先返回前 ' + limit + ' 条' : '')
+      };
+    }
+    if (op === 'stats') {
+      var month = cmd.month || todayStr().slice(0, 7);
+      var today = todayStr();
+      function agg(filterFn) {
+        var out = { count: 0, total: 0, owed: 0, owedCount: 0 };
+        records.forEach(function (r) {
+          if (!filterFn(r)) return;
+          out.count++;
+          out.total += Number(r.amount) || 0;
+          var o = owedOf(r);
+          out.owed += o;
+          if (o > 0) out.owedCount++;
+        });
+        out.total = Number(out.total.toFixed(2));
+        out.owed = Number(out.owed.toFixed(2));
+        return out;
+      }
+      var cats = {};
+      records.forEach(function (r) {
+        if ((r.yearMonth || String(r.createdAt || '').slice(0, 7)) !== month) return;
+        recCats(r).forEach(function (c) { cats[c] = (cats[c] || 0) + 1; });
+      });
+      var m = agg(function (r) { return (r.yearMonth || String(r.createdAt || '').slice(0, 7)) === month; });
+      var t = agg(function (r) { return String(r.createdAt || '').slice(0, 10) === today; });
+      var all = agg(function () { return true; });
+      return {
+        ok: true, month: month, monthStats: m, todayStats: t, allStats: all, categories: cats,
+        message: month + ' 接诊 ' + m.count + ' 人次，收入 ¥' + m.total.toFixed(2) +
+          '，欠款 ¥' + m.owed.toFixed(2) + '（' + m.owedCount + ' 条）；今日 ' + t.count +
+          ' 人次 ¥' + t.total.toFixed(2) + '；累计 ' + all.count + ' 人次 ¥' + all.total.toFixed(2) +
+          '，总欠款 ¥' + all.owed.toFixed(2) + '（' + all.owedCount + ' 条）'
+      };
+    }
+    var found = inboxFind(records, cmd);
+    if (!found.length) return { ok: false, message: '没找到这条记录，请核对姓名和就诊日期。' };
+    if (found.length > 1) return inboxAmbiguous(found);
+    var r = found[0];
+    if (op === 'update') {
+      var f = cmd.fields || {};
+      ['name', 'phone', 'gender', 'age', 'treatment'].forEach(function (k) {
+        if (f[k] != null) r[k] = String(f[k]);
+      });
+      if (Array.isArray(f.teeth)) r.teeth = f.teeth.map(Number).filter(function (n) { return n >= 11 && n <= 85; }).sort(function (a, b) { return a - b; });
+      if (Array.isArray(f.planGroups)) r.planGroups = f.planGroups;
+      if (f.amount != null) r.amount = Number(Number(f.amount).toFixed(2));
+      if ('paid' in f) {
+        if (f.paid == null || Number(f.paid) >= r.amount) delete r.paid;
+        else r.paid = Number(Number(f.paid).toFixed(2));
+      }
+      if (f.date) {
+        r.createdAt = f.date + ' ' + (String(r.createdAt || '').slice(11) || '00:00:00');
+        r.yearMonth = String(f.date).slice(0, 7);
+      }
+      r.initials = getNameInitials(r.name);
+      return { ok: true, changed: true, record: inboxSummary(r), message: '已修改：' + r.name + ' ' + r.treatment + ' ¥' + Number(r.amount).toFixed(2) };
+    }
+    if (op === 'delete') {
+      var idx = records.indexOf(r);
+      records.splice(idx, 1);
+      moveToTrash([r]);
+      if (typeof updateTrashBtn === 'function') updateTrashBtn();
+      return { ok: true, changed: true, record: inboxSummary(r), message: '已删除：' + r.name + ' ' + r.treatment + ' ¥' + Number(r.amount).toFixed(2) + '（在最近删除里可恢复）' };
+    }
+    if (op === 'pay') {
+      var owed = owedOf(r);
+      if (owed <= 0) return { ok: false, record: inboxSummary(r), message: r.name + ' 这条没有欠款，不用收款。' };
+      var a = cmd.payAll ? owed : Number(cmd.amount);
+      if (!(a > 0)) return { ok: false, message: '收款金额不对，请确认本次收多少。' };
+      if (a > owed) a = owed;
+      r.paid = Number(((Number(r.paid) || 0) + a).toFixed(2));
+      if (!Array.isArray(r.payLog)) r.payLog = [];
+      r.payLog.push({ t: formatNow().fullTime.slice(0, 16), a: Number(a.toFixed(2)) });
+      var left = owedOf(r);
+      return {
+        ok: true, changed: true, record: inboxSummary(r),
+        message: '已收 ' + r.name + ' ¥' + a.toFixed(2) + (left > 0 ? '，还欠 ¥' + left.toFixed(2) : '，已收清')
+      };
+    }
+    return { ok: false, message: '不认识的指令：' + op };
   }
   function checkInbox() {
     if (inboxBusy) return;
@@ -5128,12 +5258,13 @@
       if (!content) return;
       var data;
       try { data = JSON.parse(content); } catch (e) { inboxAck([], ['收件箱内容不是有效 JSON']); return; }
-      var list = Array.isArray(data) ? data : data.records;
-      if (!Array.isArray(list) || !list.length) return;
+      var list = Array.isArray(data) ? data : (data.records || []);
+      var commands = (!Array.isArray(data) && Array.isArray(data.commands)) ? data.commands : [];
+      if (!list.length && !commands.length) return;
       var records = loadRecords();
       var have = {};
       records.forEach(function (x) { if (x && x.id) have[x.id] = 1; });
-      var addedIds = [], errors = [], names = [];
+      var addedIds = [], errors = [], names = [], results = {}, changed = false;
       list.forEach(function (item) {
         if (!item || !item.id || !item.name || !item.treatment) { errors.push('记录缺姓名或治疗项目，已跳过'); return; }
         if (have[item.id]) { addedIds.push(item.id); return; }
@@ -5152,19 +5283,32 @@
           yearMonth: String(item.createdAt || '').slice(0, 7) || todayStr().slice(0, 7),
           createdAt: item.createdAt ? String(item.createdAt) : (todayStr() + ' ' + formatNow().fullTime.slice(11))
         };
+        if (item.anon) rec.anon = true;
+        if (Array.isArray(item.payLog)) rec.payLog = item.payLog;
         if (item.paid != null && Number(item.paid) < amount) rec.paid = Number(Number(item.paid).toFixed(2));
         records.unshift(rec);
         have[rec.id] = 1;
         addedIds.push(rec.id);
         names.push(rec.name);
+        changed = true;
       });
-      if (names.length) {
+      commands.forEach(function (cmd) {
+        if (!cmd || !cmd.cid || !cmd.op) return;
+        try {
+          var res = runInboxCommand(records, cmd);
+          results[cmd.cid] = res;
+          if (res && res.changed) changed = true;
+        } catch (e) {
+          results[cmd.cid] = { ok: false, message: '指令执行出错：' + ((e && e.message) || e) };
+        }
+      });
+      if (changed) {
         saveRecords(sortRecordsByTime(records));
         autoBackupRecords();
         if (typeof renderHistory === 'function') renderHistory();
-        showToast('已录入：' + names.join('、'));
+        if (names.length) showToast('已录入：' + names.join('、'));
       }
-      inboxAck(addedIds, errors);
+      inboxAck(addedIds, errors, results);
     }).catch(function () { inboxBusy = false; });
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkInbox(); });
